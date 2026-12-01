@@ -139,6 +139,15 @@ class FakeNet : Transport {
                 put(path, content)
                 json(200, meta(path, files.getValue(path)))
             }
+            "files/delete_v2" -> {
+                val gone = files.keys.filter { it == path || it.startsWith("$path/") }
+                if (gone.isEmpty()) {
+                    error(409, "path_lookup/not_found/")
+                } else {
+                    gone.forEach { files.remove(it) }
+                    json(200, JSONObject())
+                }
+            }
             "auth/token/revoke" -> json(200, JSONObject())
             else -> error(400, "unknown endpoint $endpoint")
         }

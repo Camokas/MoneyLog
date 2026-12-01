@@ -26,8 +26,8 @@ android {
         minSdk = 28
         targetSdk = 36
         // Every release needs a higher versionCode, or the update check will refuse it.
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
         // The key of the author's Dropbox app, if there is one: -Pmoneylog.dropboxKey=…
         // It is public by nature (sign-in uses PKCE); without it each user enters their own.
         buildConfigField("String", "DROPBOX_KEY", "\"${providers.gradleProperty("moneylog.dropboxKey").getOrElse("")}\"")

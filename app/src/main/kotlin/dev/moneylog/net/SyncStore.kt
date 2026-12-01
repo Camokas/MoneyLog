@@ -1,6 +1,7 @@
 package dev.moneylog.net
 
 import android.content.Context
+import android.content.SharedPreferences
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
@@ -17,7 +18,12 @@ data class SyncStatus(
     val choiceNeeded: Boolean = false,
     /** A sign-in was started and waits for its code. */
     val awaitingCode: Boolean = false,
-)
+    /** Nothing syncs until the encryption password is entered. */
+    val passwordNeeded: Boolean = false,
+) {
+    /** The sync waits for the user. */
+    val blocked: Boolean get() = choiceNeeded || passwordNeeded
+}
 
 /**
  * The connection to the cloud and what is known about it. Kept in its own preferences file,
@@ -36,10 +42,11 @@ class SyncStore(context: Context, private val defaultKey: String = "") : TokenSt
         lastError = store.getString("lastError", null),
         choiceNeeded = store.getBoolean("choice", false),
         awaitingCode = store.contains("verifier"),
+        passwordNeeded = store.contains("refresh") && !store.contains("key"),
     )
 
     @Synchronized
-    private fun write(change: android.content.SharedPreferences.Editor.() -> Unit) {
+    private fun write(change: SharedPreferences.Editor.() -> Unit) {
         store.edit().apply(change).commit()
         _status.value = read()
     }
@@ -64,6 +71,12 @@ class SyncStore(context: Context, private val defaultKey: String = "") : TokenSt
 
     val verifier: String? get() = store.getString("verifier", null)
 
+    /** What the password became; everything sent to the cloud is sealed with it. */
+    val key: CloudKey? get() = store.getString("key", null)?.let { CloudKey.decode(it) }
+
+    /** Unencrypted files may still lie in the cloud, left by version 1.0.0. */
+    val sweepPlain: Boolean get() = store.getBoolean("sweep", false)
+
     fun startSignIn(appKey: String, verifier: String) = write {
         putString("appKey", appKey)
         putString("verifier", verifier)
@@ -80,9 +93,22 @@ class SyncStore(context: Context, private val defaultKey: String = "") : TokenSt
         putLong("accessExpires", now + tokens.expiresIn * 1000)
     }
 
-    fun disconnect() = write {
-        listOf("verifier", "refresh", "access", "accessExpires", "rev", "lastError", "lastSync", "choice").forEach { remove(it) }
+    fun setKey(key: CloudKey) = write {
+        putString("key", key.encode())
+        putBoolean("sweep", true)
+        remove("lastError")
     }
+
+    /** The cloud copy turned out to be sealed with another password. */
+    fun forgetKey() = write { remove("key") }
+
+    fun swept() = write { remove("sweep") }
+
+    /** The user disconnects: everything about the cloud is forgotten, the key included. */
+    fun disconnect() = write { (ACCESS + listOf("key", "sweep")).forEach { remove(it) } }
+
+    /** Dropbox withdrew the access. The key stays for when it is given again. */
+    fun lostAccess() = write { ACCESS.forEach { remove(it) } }
 
     fun succeeded(rev: String, now: Long) = write {
         putString("rev", rev)
@@ -100,5 +126,9 @@ class SyncStore(context: Context, private val defaultKey: String = "") : TokenSt
             remove("rev")
             putBoolean("choice", true)
         }
+    }
+
+    private companion object {
+        val ACCESS = listOf("verifier", "refresh", "access", "accessExpires", "rev", "lastError", "lastSync", "choice")
     }
 }

@@ -27,6 +27,7 @@ import dev.moneylog.Toast
 import dev.moneylog.UpdateState
 import dev.moneylog.core.Dates
 import dev.moneylog.core.tr
+import dev.moneylog.net.CloudKey
 import dev.moneylog.net.Release
 import dev.moneylog.net.SyncMode
 import dev.moneylog.net.SyncStatus
@@ -81,8 +82,8 @@ private fun androidx.compose.foundation.lazy.LazyListScope.disconnected(vm: Main
     item {
         TText(
             tr(
-                "Общая копия данных в вашем Dropbox: переносит операции и фото между телефонами и хранит их вне телефона. Приложение видит только свою папку. Синхронизация идёт, только пока приложение открыто.",
-                "A shared copy of your data in your Dropbox: carries entries and photos between phones and keeps them off the phone. The app sees only its own folder. It syncs only while the app is open.",
+                "Общая копия данных в вашем Dropbox: переносит операции и фото между телефонами и хранит их вне телефона. Всё шифруется на телефоне вашим паролем, Dropbox не видит содержимого. Приложение видит только свою папку. Синхронизация идёт, только пока приложение открыто.",
+                "A shared copy of your data in your Dropbox: carries entries and photos between phones and keeps them off the phone. Everything is encrypted on the phone with your password, so Dropbox cannot see it. The app sees only its own folder. It syncs only while the app is open.",
             ),
             color = Term.colors.dim, size = 12.sp,
         )
@@ -157,8 +158,9 @@ private fun ConnectedPanels(vm: MainViewModel, status: SyncStatus) {
                 if (status.lastSync == 0L) tr("ещё ни разу", "never") else stamp(status.lastSync),
                 valueColor = if (status.lastSync == 0L) c.warn else c.dim,
             )
+            if (!status.passwordNeeded) StatLine(tr("шифрование", "encryption"), tr("включено", "on"), valueColor = c.ok)
             status.lastError?.let { TText("[err] $it", color = c.err, size = 12.sp, modifier = Modifier.padding(top = 6.dp)) }
-            if (!status.choiceNeeded) {
+            if (!status.blocked) {
                 TermButton(
                     if (syncing) tr("синхронизирую…", "syncing…") else tr("синхронизировать сейчас", "sync now"),
                     { vm.syncNow() },
@@ -171,7 +173,8 @@ private fun ConnectedPanels(vm: MainViewModel, status: SyncStatus) {
                 )
             }
         }
-        if (status.choiceNeeded) {
+        if (status.passwordNeeded) PasswordPanel(vm)
+        if (status.choiceNeeded && !status.passwordNeeded) {
             Panel(tr("как объединить?", "how to join them?"), borderColor = c.warn) {
                 TText(
                     tr(
@@ -186,7 +189,7 @@ private fun ConnectedPanels(vm: MainViewModel, status: SyncStatus) {
                 )
             }
         }
-        Panel(tr("заменить одно другим", "overwrite one side")) {
+        if (!status.passwordNeeded) Panel(tr("заменить одно другим", "overwrite one side")) {
             MenuLine(
                 tr("взять из Dropbox", "take from Dropbox"), { if (!syncing) confirm = "cloud" },
                 hint = tr("данные на телефоне заменятся; перед этим будет копия", "replaces the phone's data; a copy is kept first"),
@@ -231,6 +234,56 @@ private fun ConnectedPanels(vm: MainViewModel, status: SyncStatus) {
                 vm.dropboxDisconnect()
             },
             { confirm = null }, danger = true,
+        )
+    }
+}
+
+/** The one password everything in Dropbox is encrypted with. */
+@Composable
+private fun PasswordPanel(vm: MainViewModel) {
+    val c = Term.colors
+    // Deliberately not saved: a password should not end up in the system's saved state.
+    var password by remember { mutableStateOf("") }
+    var again by remember { mutableStateOf("") }
+    var shown by remember { mutableStateOf(false) }
+    val busy by vm.busy.collectAsStateWithLifecycle()
+    val long = CloudKey.acceptable(password)
+    val same = password == again
+    Panel(tr("пароль шифрования", "encryption password"), borderColor = c.warn) {
+        TText(
+            tr(
+                "Всё, что уходит в Dropbox, шифруется на телефоне этим паролем. Придумайте его; если копия в Dropbox уже зашифрована (с другого телефона), введите тот же.",
+                "Everything sent to Dropbox is encrypted on the phone with this password. Choose one; if the copy in Dropbox is already encrypted (from another phone), enter the same.",
+            ),
+            size = 12.sp,
+        )
+        TermField(
+            password, { password = it }, Modifier.padding(top = 10.dp).testTag("password"),
+            hint = tr("пароль", "password"), secret = !shown, maxLength = 100,
+        )
+        TermField(
+            again, { again = it }, Modifier.padding(top = 8.dp).testTag("password-again"),
+            hint = tr("ещё раз", "once more"), secret = !shown, maxLength = 100,
+        )
+        CheckLine(tr("показать пароль", "show the password"), shown, { shown = it })
+        val problem = when {
+            password.isNotEmpty() && !long -> tr("не короче ${CloudKey.MIN_PASSWORD} символов", "at least ${CloudKey.MIN_PASSWORD} characters")
+            again.isNotEmpty() && !same -> tr("пароли не совпадают", "the passwords differ")
+            else -> null
+        }
+        if (problem != null) TText("[warn] $problem", color = c.warn, size = 12.sp)
+        TermButton(
+            tr("зашифровать и синхронизировать", "encrypt and sync"),
+            { vm.setSyncPassword(password) },
+            Modifier.fillMaxWidth().padding(top = 8.dp).testTag("set-password"),
+            kind = ButtonKind.PRIMARY, enabled = long && same && !busy,
+        )
+        TText(
+            tr(
+                "Запишите пароль: восстановить его нельзя. Если забудете, данные на телефоне останутся, а копию в Dropbox придётся удалить вручную и создать заново.",
+                "Write it down: it cannot be recovered. If you forget it, the data on the phone stays, but the copy in Dropbox has to be deleted by hand and made again.",
+            ),
+            color = c.faint, size = 11.sp, modifier = Modifier.padding(top = 8.dp),
         )
     }
 }

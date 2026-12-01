@@ -643,6 +643,7 @@ class MainViewModel(
         run {
             when (val result = online.synchronise(mode)) {
                 SyncResult.NeedsChoice -> toast.value = Toast(tr("[warn] выберите, как объединить данные", "[warn] choose how to join the data"))
+                SyncResult.NeedsPassword -> toast.value = Toast(tr("[warn] введите пароль шифрования", "[warn] enter the encryption password"))
                 is SyncResult.Done -> {
                     if (mode == SyncMode.TAKE_CLOUD) {
                         homeAccountChosen = false
@@ -671,6 +672,12 @@ class MainViewModel(
     fun dropboxConnect(code: String) = busyRun {
         online.finishSignIn(code)
         toast.value = Toast(tr("[ok] Dropbox подключён", "[ok] Dropbox connected"))
+        // A key kept from an earlier connection lets it start at once; else the password comes first.
+        if (!online.sync.status.value.passwordNeeded) syncNow()
+    }
+
+    fun setSyncPassword(password: String) = busyRun {
+        online.setPassword(password)
         syncNow()
     }
 

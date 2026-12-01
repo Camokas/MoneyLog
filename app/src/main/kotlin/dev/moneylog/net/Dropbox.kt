@@ -30,6 +30,9 @@ interface CloudStore {
      * not exist yet (or hold exactly this content). Throws [CloudConflict] otherwise.
      */
     fun upload(path: String, content: ByteArray, expectedRev: String?): CloudFile
+
+    /** Removes a file or a folder with everything in it; nothing happens if it is not there. */
+    fun delete(path: String)
 }
 
 interface TokenStore {
@@ -261,6 +264,12 @@ class Dropbox(
             throw NetError(tr("Dropbox получил файл повреждённым", "Dropbox received a damaged file"))
         }
         return info
+    }
+
+    override fun delete(path: String) {
+        val response = rpc("files/delete_v2", JSONObject().put("path", path))
+        if (response.code == 409 && jsonOf(response).optString("error_summary").startsWith("path_lookup/not_found")) return
+        if (response.code != 200) throw failure(response)
     }
 
     companion object {

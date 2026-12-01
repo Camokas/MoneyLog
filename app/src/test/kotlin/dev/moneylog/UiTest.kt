@@ -319,6 +319,13 @@ class UiTest {
         settle()
     }
 
+    private fun enterPassword() {
+        tag("password").performScrollTo().performTextInput("correct horse battery")
+        tag("password-again").performScrollTo().performTextInput("correct horse battery")
+        tag("set-password").performScrollTo()
+        click("set-password")
+    }
+
     @Test
     fun connectsDropboxAndSyncs() {
         launch()
@@ -328,6 +335,10 @@ class UiTest {
         connectThroughTheScreen()
         shot("94-sync-code")
         click("connect")
+        waitFor { online.sync.status.value.passwordNeeded }
+        shot("94-sync-password")
+        assertTrue(net.files.isEmpty())
+        enterPassword()
         waitFor { online.sync.status.value.lastSync > 0 }
         shot("95-sync-connected")
         assertTrue("/ledger.mlog" in net.files)
@@ -343,6 +354,11 @@ class UiTest {
         net.put("/ledger.mlog", byteArrayOf(1))
         connectThroughTheScreen()
         click("connect")
+        waitFor { online.sync.status.value.passwordNeeded }
+        act { vm.back() }
+        shot("97-home-needs-password")
+        click("sync-choice")
+        enterPassword()
         waitFor { online.sync.status.value.choiceNeeded }
         shot("96-sync-choice")
         act { vm.back() }

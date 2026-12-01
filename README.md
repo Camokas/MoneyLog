@@ -85,17 +85,38 @@ One-time setup:
 3. **Permissions**: enable `files.metadata.read`, `files.content.read`, `files.content.write`, then **Submit**
 4. **Settings**: copy the **App key**
 5. In MoneyLog: `cfg` → sync → paste the key → get a code → paste the code
+6. Choose the encryption password
 
 How it behaves:
 
-- The folder holds `ledger.mlog` and `photos/`. Only new photos are transferred.
+- The folder holds `ledger.mlog` and one folder of photos. Only new photos are transferred.
 - Phones are merged record by record; for a record changed on both, the later change wins
   (this relies on the phones' clocks being right).
 - Photos go up before the ledger that names them, and the ledger is replaced only if it is still
   the version that was read. Dropbox keeps earlier versions of the files.
 - After you wipe, restore or replace the data on a phone, nothing is synced until you choose:
   merge, take from Dropbox, or send from the phone.
-- The files in Dropbox are **not encrypted** by the app.
+
+### Encryption
+
+Everything is encrypted on the phone before it goes to Dropbox and decrypted after it comes back,
+so Dropbox holds nothing it can read.
+
+- AES-256-GCM, with a key from your password (PBKDF2-HMAC-SHA256, 600 000 iterations, random salt).
+  Each file is authenticated together with its name; photo file names are keyed hashes.
+- Dropbox still sees how many files there are, their sizes and when they change.
+- The password is not stored; the phone keeps the key in the app's private storage.
+  Other phones need the same password.
+- **A forgotten password cannot be recovered.** The data on your phone stays: delete the files in
+  the app's Dropbox folder, disconnect, connect again and choose a new password.
+- Updating from 1.0.0: the sync asks for a password, then replaces the unencrypted copy and removes
+  the unencrypted photos. Dropbox keeps deleted and earlier versions for a while (30 days on
+  free accounts); delete them there if that matters. Update every phone to 1.1.0 or later.
+- Backup files saved from the app and the database on the phone are not encrypted.
+
+File layout: `MLOGENC1`, iteration count (4 bytes, big endian), salt (16), nonce (12), ciphertext
+with tag. The header and the logical name (`ledger`, or `photo:` and the lower-case file name) are
+the additional authenticated data. See [CloudKey.kt](app/src/main/kotlin/dev/moneylog/net/CloudKey.kt).
 
 ## Build
 
@@ -149,7 +170,7 @@ SQLite, `HttpURLConnection`; no third-party runtime libraries beyond AndroidX an
 app/src/main/kotlin/dev/moneylog/
   core/   model, statistics, forecast, advice (pure Kotlin)
   data/   database, backups, import, merge, export
-  net/    update check, Dropbox, sync
+  net/    update check, Dropbox, encryption, sync
   ui/     screens, charts, terminal widgets
 app/src/test/   logic, storage, sync and UI tests (JUnit, Robolectric, Roborazzi)
 ```

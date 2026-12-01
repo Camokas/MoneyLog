@@ -18,6 +18,7 @@ import dev.moneylog.data.TxInput
 import dev.moneylog.data.sha256
 import dev.moneylog.net.ApkCheck
 import dev.moneylog.net.CloudAuthError
+import dev.moneylog.net.CloudKey
 import dev.moneylog.net.DropboxAuth
 import dev.moneylog.net.HttpResponse
 import dev.moneylog.net.NetError
@@ -26,6 +27,7 @@ import dev.moneylog.net.SyncMode
 import dev.moneylog.net.SyncResult
 import dev.moneylog.net.Updates
 import dev.moneylog.net.Versions
+import dev.moneylog.net.WrongPassword
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
@@ -53,6 +55,10 @@ import java.time.ZoneOffset
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class)
 class NetTest {
+    private companion object {
+        const val PASSWORD = "correct horse battery"
+    }
+
     private val app: Application = ApplicationProvider.getApplicationContext()
     private val today: LocalDate = LocalDate.of(2026, 12, 1)
     private val net = FakeNet()
@@ -90,10 +96,35 @@ class NetTest {
 
         val ledger: Ledger get() = (repo.state.value as RepoState.Ready).ledger
 
-        fun connect() = runBlocking {
+        fun signIn() = runBlocking {
             val url = online.signInUrl("abcdefghij12345")
             net.challenge = url.substringAfter("code_challenge=").substringBefore('&')
             online.finishSignIn(" good ")
+        }
+
+        fun connect(password: String = PASSWORD) = runBlocking {
+            signIn()
+            online.setPassword(password)
+        }
+
+        /** An operation with the picture [name]. */
+        fun photograph(name: String) {
+            repo.photoFile(name).writeBytes(name.toByteArray())
+            change {
+                saveTx(
+                    TxInput(
+                        type = TxType.EXPENSE, accountId = "main", categoryId = "DefaultCafe", amount = 1_00, currency = "KZT",
+                        amountOnAccount = 1_00, amountMain = 1_00, date = today, newPhotos = listOf(name),
+                    ),
+                )
+            }
+        }
+
+        /** The cloud as version 1.0.0 left it: a plain ledger and plain photos. */
+        fun leavePlainCopy() = runBlocking {
+            net.files.clear()
+            net.put("/ledger.mlog", repo.exportLedger(repo.generation))
+            for (name in repo.referencedPhotos()) net.put("/photos/$name", repo.photoFile(name).readBytes())
         }
 
         fun sync(mode: SyncMode? = null): SyncResult = runBlocking {
@@ -169,6 +200,206 @@ class NetTest {
         }
     }
 
+    // ---- encryption ----------------------------------------------------------------------
+
+    private fun sealedPhotos() = net.files.keys.filter { it.startsWith("/enc-") }
+
+    private fun ledgerIsSealed() = CloudKey.header(net.files.getValue("/ledger.mlog").content) != null
+
+    private fun contains(haystack: ByteArray, needle: String): Boolean =
+        String(haystack, Charsets.ISO_8859_1).contains(String(needle.toByteArray(), Charsets.ISO_8859_1))
+
+    @Test
+    fun aSealedFileOpensOnlyUntouchedAndUnderItsName() {
+        val key = CloudKey.create(PASSWORD)
+        val text = "hello, мир".toByteArray()
+        val sealed = key.seal("ledger", text)
+        assertArrayEquals(text, key.open("ledger", sealed))
+        assertFalse(contains(sealed, "hello"))
+        assertFalse("a new nonce every time", sealed.contentEquals(key.seal("ledger", text)))
+        assertNull(key.open("photo:x", sealed))
+        for (i in listOf(0, 9, 14, 30, 45, sealed.size - 1)) {
+            assertNull("byte $i", key.open("ledger", sealed.clone().also { it[i] = (it[i] + 1).toByte() }))
+        }
+        assertNull(key.open("ledger", sealed.copyOf(sealed.size - 1)))
+        val header = CloudKey.header(sealed)!!
+        assertArrayEquals(text, CloudKey.derive(PASSWORD, header).open("ledger", sealed))
+        assertNull(CloudKey.derive("another password", header).open("ledger", sealed))
+        assertArrayEquals(text, CloudKey.decode(key.encode())!!.open("ledger", sealed))
+        assertNull(CloudKey.header(ByteArray(100)))
+        assertNull(CloudKey.decode("nonsense"))
+    }
+
+    @Test
+    fun thePasswordMayBeTypedInEitherUnicodeForm() {
+        val key = CloudKey.create("пароль-ёжик")
+        val sealed = key.seal("ledger", byteArrayOf(1))
+        val typed = java.text.Normalizer.normalize(" пароль-ёжик ", java.text.Normalizer.Form.NFD)
+        assertNotNull(CloudKey.derive(typed, CloudKey.header(sealed)!!).open("ledger", sealed))
+        assertFalse(CloudKey.acceptable("  1234567  "))
+        assertTrue(CloudKey.acceptable("12345678"))
+    }
+
+    @Test
+    fun dropboxReceivesNothingReadable() {
+        val a = phone("a")
+        a.spend(100_00, "secret grocery note")
+        a.photograph("photo_secret.jpg")
+        a.connect()
+        a.sync()
+        assertTrue(ledgerIsSealed())
+        for ((path, file) in net.files) {
+            assertFalse(path, path.contains("photo_secret"))
+            for (word in listOf("secret grocery note", "photo_secret", "DefaultCafe", "SQLite", "manifest", PASSWORD)) {
+                assertFalse("$word in $path", contains(file.content, word))
+            }
+        }
+        val stored = a.context.getSharedPreferences("sync", 0).all.values.joinToString()
+        assertFalse("the password is not stored", stored.contains(PASSWORD))
+    }
+
+    @Test
+    fun nothingIsSentBeforeThePasswordIsSet() {
+        val a = phone("a")
+        a.spend(100_00)
+        a.signIn()
+        assertTrue(a.online.sync.status.value.passwordNeeded)
+        assertFalse(a.online.autoSyncAllowed)
+        assertEquals(SyncResult.NeedsPassword, a.sync())
+        assertEquals(SyncResult.NeedsPassword, a.sync(SyncMode.TAKE_PHONE))
+        assertTrue(net.files.isEmpty())
+        try {
+            runBlocking { a.online.setPassword("short") }
+            throw AssertionError("accepted")
+        } catch (e: NetError) {
+            assertTrue(a.online.sync.status.value.passwordNeeded)
+        }
+    }
+
+    @Test
+    fun anotherPhoneNeedsTheSamePassword() {
+        val a = phone("a")
+        a.spend(100_00)
+        a.connect()
+        a.sync()
+        val cloud = net.files.getValue("/ledger.mlog").rev
+        val b = phone("b")
+        b.signIn()
+        try {
+            runBlocking { b.online.setPassword("not the same one") }
+            throw AssertionError("accepted")
+        } catch (e: WrongPassword) {
+            assertTrue(b.online.sync.status.value.passwordNeeded)
+        }
+        assertEquals(SyncResult.NeedsPassword, b.sync())
+        assertEquals(cloud, net.files.getValue("/ledger.mlog").rev)
+        runBlocking { b.online.setPassword(PASSWORD) }
+        b.sync()
+        assertSame(a.ledger, b.ledger)
+    }
+
+    @Test
+    fun aCopyUnderAnotherPasswordIsNeverOverwritten() {
+        val a = phone("a")
+        a.connect()
+        a.sync()
+        // The files were deleted by hand and written anew from a phone with a new password.
+        net.files.clear()
+        val b = phone("b")
+        b.spend(5_00)
+        b.connect("a brand new password")
+        b.sync()
+        val theirs = net.files.getValue("/ledger.mlog").rev
+        a.spend(7_00)
+        assertEquals(SyncResult.NeedsPassword, a.sync(SyncMode.TAKE_PHONE))
+        assertTrue(a.online.sync.status.value.passwordNeeded)
+        assertEquals(theirs, net.files.getValue("/ledger.mlog").rev)
+    }
+
+    @Test
+    fun theUnencryptedCopyOfVersionOneIsTakenOverAndRemoved() {
+        val old = phone("old")
+        val theirs = old.spend(100_00, "from the old copy")
+        old.photograph("photo_old.jpg")
+        old.leavePlainCopy()
+
+        val b = phone("b")
+        val mine = b.spend(2_00)
+        b.connect()
+        assertEquals(SyncResult.NeedsChoice, b.sync())
+        assertEquals("nothing changes before the choice", 2, net.files.size)
+        b.sync(SyncMode.MERGE)
+        assertNotNull(b.ledger.txById[theirs])
+        assertNotNull(b.ledger.txById[mine])
+        assertArrayEquals("photo_old.jpg".toByteArray(), b.repo.photoFile("photo_old.jpg").readBytes())
+        assertTrue(ledgerIsSealed())
+        assertEquals(1, sealedPhotos().size)
+        assertFalse(net.files.keys.any { it.startsWith("/photos/") })
+        assertFalse((b.sync() as SyncResult.Done).sent)
+    }
+
+    @Test
+    fun aPhoneThatSyncedBeforeTheUpdateSealsItsOwnCopy() {
+        val a = phone("a")
+        a.photograph("photo_a.jpg")
+        a.leavePlainCopy()
+        // As after updating from 1.0.0: connected, synced, and no key yet.
+        a.signIn()
+        a.online.sync.succeeded(net.files.getValue("/ledger.mlog").rev, now.toEpochMilli())
+        assertTrue(a.online.sync.status.value.passwordNeeded)
+        runBlocking { a.online.setPassword(PASSWORD) }
+        val result = a.sync() as SyncResult.Done
+        assertTrue(result.sent)
+        assertTrue(ledgerIsSealed())
+        assertEquals(1, sealedPhotos().size)
+        assertEquals(2, net.files.size)
+    }
+
+    @Test
+    fun anInterruptedTakeOverIsFinishedLater() {
+        val old = phone("old")
+        old.photograph("photo_1.jpg")
+        old.photograph("photo_2.jpg")
+        old.leavePlainCopy()
+        val b = phone("b")
+        b.connect()
+        val full = HttpResponse(409, emptyMap(), """{"error_summary":"path/insufficient_space/"}""".toByteArray())
+
+        // A sealed photo cannot be uploaded: the old copy stays whole.
+        net.trouble.add({ r: dev.moneylog.net.HttpRequest -> r.url.endsWith("files/upload") } to full)
+        try {
+            b.sync()
+            throw AssertionError("must fail")
+        } catch (e: NetError) {
+            assertFalse(ledgerIsSealed())
+            assertEquals(2, net.files.keys.count { it.startsWith("/photos/") })
+        }
+        // The old photos cannot be removed: reported, and tried again.
+        net.trouble.add({ r: dev.moneylog.net.HttpRequest -> r.url.endsWith("files/delete_v2") } to full)
+        try {
+            b.sync(SyncMode.TAKE_CLOUD)
+            throw AssertionError("must fail")
+        } catch (e: NetError) {
+            assertTrue(ledgerIsSealed())
+            assertEquals(2, net.files.keys.count { it.startsWith("/photos/") })
+        }
+        b.sync()
+        assertEquals(0, net.files.keys.count { it.startsWith("/photos/") })
+        assertEquals(2, sealedPhotos().size)
+        assertEquals(2, b.ledger.txs.size)
+        assertTrue(b.repo.photoFile("photo_2.jpg").isFile)
+    }
+
+    @Test
+    fun disconnectingForgetsTheKey() = runBlocking {
+        val a = phone("a")
+        a.connect()
+        a.online.disconnect()
+        assertNull(a.online.sync.key)
+        a.signIn()
+        assertTrue(a.online.sync.status.value.passwordNeeded)
+    }
+
     // ---- syncing -------------------------------------------------------------------------
 
     @Test
@@ -189,6 +420,7 @@ class NetTest {
         val first = a.sync() as SyncResult.Done
         assertEquals(3, first.photosSent)
         assertTrue("/ledger.mlog" in net.files)
+        assertEquals(3, sealedPhotos().size)
 
         val b = phone("b")
         b.connect()
@@ -389,7 +621,7 @@ class NetTest {
             assertEquals(ledger, net.files.getValue("/ledger.mlog").rev)
         }
         a.sync()
-        assertTrue("/photos/photo_x.jpg" in net.files)
+        assertEquals(1, sealedPhotos().size)
         assertFalse(ledger == net.files.getValue("/ledger.mlog").rev)
     }
 
@@ -405,7 +637,7 @@ class NetTest {
         val b = phone("b")
         b.connect()
         val broken = HttpResponse(409, emptyMap(), """{"error_summary":"path/restricted_content/"}""".toByteArray())
-        net.trouble.add({ r: dev.moneylog.net.HttpRequest -> r.headers["Dropbox-API-Arg"]?.contains("photo_y") == true } to broken)
+        net.trouble.add({ r: dev.moneylog.net.HttpRequest -> r.url.endsWith("files/download") && r.headers["Dropbox-API-Arg"]?.contains("/enc-") == true } to broken)
         try {
             b.sync()
             throw AssertionError("must fail")
@@ -468,6 +700,10 @@ class NetTest {
             assertFalse(a.online.sync.status.value.connected)
             assertNotNull(a.online.sync.status.value.lastError)
         }
+        // Signing in again carries on with the same password.
+        net.refreshWorks = true
+        a.signIn()
+        assertFalse(a.online.sync.status.value.passwordNeeded)
     }
 
     @Test

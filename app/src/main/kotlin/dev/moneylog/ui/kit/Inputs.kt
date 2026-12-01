@@ -43,6 +43,8 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -187,6 +189,7 @@ fun TermField(
     maxLength: Int = 120,
     number: Boolean = false,
     prefix: String = "#",
+    secret: Boolean = false,
     onDone: (() -> Unit)? = null,
     onFocus: (Boolean) -> Unit = {},
 ) {
@@ -204,9 +207,15 @@ fun TermField(
         singleLine = singleLine,
         textStyle = monoStyle(c.text, 14.sp),
         cursorBrush = SolidColor(c.accent),
+        visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
         keyboardOptions = KeyboardOptions(
-            capitalization = if (number) KeyboardCapitalization.None else KeyboardCapitalization.Sentences,
-            keyboardType = if (number) KeyboardType.Decimal else KeyboardType.Text,
+            capitalization = if (number || secret) KeyboardCapitalization.None else KeyboardCapitalization.Sentences,
+            autoCorrectEnabled = !secret,
+            keyboardType = when {
+                secret -> KeyboardType.Password
+                number -> KeyboardType.Decimal
+                else -> KeyboardType.Text
+            },
             imeAction = if (singleLine) ImeAction.Done else ImeAction.Default,
         ),
         keyboardActions = KeyboardActions(onDone = {

@@ -69,7 +69,7 @@ class Online(
     }
 
     val autoSyncAllowed: Boolean
-        get() = sync.status.value.let { it.connected && it.auto && !it.choiceNeeded }
+        get() = sync.status.value.let { it.connected && it.auto && !it.blocked }
 
     /** Starts a sign-in and returns the page where Dropbox shows the code. */
     fun signInUrl(appKey: String): String {
@@ -104,6 +104,12 @@ class Online(
         }
     }
 
+    /** Sets the encryption password; a copy already in the cloud must have the same one. */
+    suspend fun setPassword(password: String) {
+        if (!sync.status.value.connected) throw NetError(tr("Dropbox не подключён", "Dropbox is not connected"))
+        engine.setPassword(Dropbox(sync, transport, clock), password)
+    }
+
     suspend fun synchronise(mode: SyncMode? = null): SyncResult {
         _syncing.value = running.incrementAndGet() > 0
         try {
@@ -112,7 +118,7 @@ class Online(
         } catch (e: CancellationException) {
             throw e
         } catch (e: CloudAuthError) {
-            sync.disconnect()
+            sync.lostAccess()
             sync.failed(e.message.orEmpty())
             throw e
         } catch (e: Exception) {

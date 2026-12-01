@@ -148,10 +148,14 @@ fun HomeScreen(vm: MainViewModel, ledger: Ledger, today: LocalDate) {
         if (due.isNotEmpty()) {
             item(key = "due", contentType = "due") { DuePanel(vm, ledger, due, today) }
         }
-        if (sync.connected && sync.choiceNeeded) {
+        if (sync.connected && sync.blocked) {
             item(key = "sync-choice") {
                 Notice(
-                    tr("[warn] синхронизация ждёт вашего решения →", "[warn] the sync waits for your decision →"),
+                    if (sync.passwordNeeded) {
+                        tr("[warn] для синхронизации нужен пароль →", "[warn] the sync needs a password →")
+                    } else {
+                        tr("[warn] синхронизация ждёт вашего решения →", "[warn] the sync waits for your decision →")
+                    },
                     Term.colors.warn, "sync-choice",
                 ) { vm.open(Screen.Settings(SettingsPage.SYNC)) }
             }
