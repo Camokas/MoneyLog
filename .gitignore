@@ -1,0 +1,29 @@
+.toolchain/
+.gradle/
+.kotlin/
+.idea/
+*.iml
+build/
+app/build/
+local.properties
+
+# Signing material never goes into git
+keystore/
+*.jks
+*.keystore
+keystore.properties
+
+*.apk
+
+# Personal data: backups, screenshots of the old app, scratch work
+_work/
+*.mybkp
+*.mlog
+/photo_*.jpg
+
+# The overview shows personal data; third-party app packages stay out too
+/OVERVIEW.html
+*.xapk
+*.apks
+*.apkm
+compat-test/
