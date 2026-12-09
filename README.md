@@ -28,6 +28,9 @@ Log an expense in a few seconds, rate how necessary it was, then see where the m
 - Several accounts and currencies, savings accounts kept out of the total, balance corrections
 - Category limits, a monthly budget, reminders and regular payments
 - Search and filters, undo, PIN and fingerprint lock
+- Comment suggestions in a window under the field while you type: the ones most like the text
+  (a slip of the finger is forgiven), then those of the chosen category, used often or lately
+- The account card you left the home screen on is the one shown at the next start
 
 **Necessity**
 - Each expense can be rated **0–10**: how impossible was it not to spend this

@@ -22,6 +22,7 @@ import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
 import androidx.lifecycle.SavedStateHandle
 import androidx.test.core.app.ApplicationProvider
 import com.github.takahirom.roborazzi.captureRoboImage
@@ -385,6 +386,75 @@ class UiTest {
         waitFor { online.update.value is UpdateState.Failed }
         assertTrue((online.update.value as UpdateState.Failed).message.contains("APK"))
     }
+
+    @Test
+    fun suggestionsShowUnderTheFieldWhileItHasTheFocus() {
+        launch()
+        act { vm.newOperation() }
+        tag("comment").performScrollTo()
+        rule.onAllNodesWithTag("suggestions").assertCountEquals(0)
+        // Tapping the field opens the window; typing narrows it down.
+        tag("comment").performClick()
+        settle()
+        rule.onAllNodesWithTag("suggestion").assertCountEquals(5)
+        shot("10-suggestions-focus")
+        tag("comment").performTextInput("капу")
+        settle()
+        shot("11-suggestions-typed")
+        assertTrue(rule.onAllNodesWithTag("suggestion").fetchSemanticsNodes().isNotEmpty())
+        assertTrue(rule.onAllNodesWithText("капучино", substring = true, ignoreCase = true).fetchSemanticsNodes().isNotEmpty())
+        // Choosing one fills the entry, category included, and closes the window.
+        tag("suggestion").performClick()
+        settle()
+        assertEquals("капучино", vm.draft!!.comment)
+        assertEquals(ids.coffee, vm.draft!!.categoryId)
+        assertTrue(vm.draft!!.amount.isNotEmpty())
+        rule.onAllNodesWithTag("suggestions").assertCountEquals(0)
+    }
+
+    @Test
+    fun noSuggestionsForTransfers() {
+        launch()
+        act { vm.newOperation(DraftKind.TRANSFER, "main") }
+        tag("comment").performScrollTo()
+        tag("comment").performClick()
+        settle()
+        rule.onAllNodesWithTag("suggestions").assertCountEquals(0)
+    }
+
+    @Test
+    fun theAccountLeftOnComesBackAtTheNextStart() {
+        launch()
+        assertNull(prefs().settings.value.homeAccount)
+        // Swiping the cards on the home screen remembers the account at once.
+        tag("accounts").performTouchInput { swipeLeft() }
+        settle()
+        val shown = vm.homeAccount
+        assertNotNull(shown)
+        assertEquals(shown, prefs().settings.value.homeAccount)
+
+        // A new start, as after the system closed the app.
+        val again = MainViewModel(context, SavedStateHandle(), repo, Prefs(context), Dispatchers.IO, online)
+        assertEquals(shown, again.homeAccount)
+        settle()
+        assertEquals(shown, again.homeAccount)
+
+        // "All accounts" is remembered as well, whatever the data file says.
+        act { vm.chooseHomeAccount(null) }
+        runBlocking { repo.edit { setHomeAccount("main") } }
+        val all = MainViewModel(context, SavedStateHandle(), repo, Prefs(context), Dispatchers.IO, online)
+        settle()
+        assertNull(all.homeAccount)
+
+        // An account that was removed in the meantime is not shown.
+        act { vm.chooseHomeAccount(ids.cash) }
+        runBlocking { repo.edit { removeAccount(ids.cash) } }
+        val gone = MainViewModel(context, SavedStateHandle(), repo, Prefs(context), Dispatchers.IO, online)
+        settle()
+        assertNull(gone.homeAccount)
+    }
+
+    private fun prefs() = Prefs(context)
 
     /** Opens every screen on the demo data and takes its picture. */
     @Test

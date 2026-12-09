@@ -38,6 +38,8 @@ data class Settings(
     val hiddenTips: Set<String> = emptySet(),
     /** The day (epoch day) a backup was last saved to a file, 0 = never. */
     val lastBackup: Long = 0,
+    /** The account card the home screen was left on: "" = all accounts, null = never chosen. */
+    val homeAccount: String? = null,
 )
 
 class Prefs(context: Context) {
@@ -70,6 +72,7 @@ class Prefs(context: Context) {
             hideInRecents = store.getBoolean("hideInRecents", d.hideInRecents),
             hiddenTips = store.getStringSet("hiddenTips", null)?.toSet() ?: emptySet(),
             lastBackup = store.getLong("lastBackup", d.lastBackup),
+            homeAccount = store.getString("homeAccount", null),
         )
     }
 
@@ -94,6 +97,7 @@ class Prefs(context: Context) {
             .putBoolean("hideInRecents", s.hideInRecents)
             .putStringSet("hiddenTips", s.hiddenTips)
             .putLong("lastBackup", s.lastBackup)
+            .putString("homeAccount", s.homeAccount)
             .apply()
         _settings.value = s
     }

@@ -214,7 +214,7 @@ private fun AppearancePage(vm: MainViewModel) {
 private fun PersonalPage(vm: MainViewModel, ledger: Ledger) {
     val s by vm.prefs.settings.collectAsStateWithLifecycle()
     var pick by rememberSaveable { mutableStateOf(0) }
-    val home = (ledger.homeAccountChoice ?: ledger.userSettings["defaultAccountDisplayUid"])?.takeIf { id -> ledger.activeAccounts.any { it.uid == id } }
+    val home = vm.homeAccount?.takeIf { id -> ledger.activeAccounts.any { it.uid == id } }
     val entry = ledger.userSettings["defaultAccountUid"]
     val period = ledger.userSettings["defaultPeriod"] ?: "month"
     fun periodName(key: String) = when (key) {
@@ -249,8 +249,7 @@ private fun PersonalPage(vm: MainViewModel, ledger: Ledger) {
     val ids = ledger.activeAccounts.map { it.uid }
     when (pick) {
         1 -> ChoiceDialog(tr("счёт на главном", "home account"), listOf("") + ids, home ?: "", { if (it.isEmpty()) tr("все счета", "all accounts") else ledger.accountById[it]?.name.orEmpty() }, { v ->
-            vm.homeAccount = v.ifEmpty { null }
-            vm.homeAccountChosen = true
+            vm.chooseHomeAccount(v.ifEmpty { null })
             vm.change { setHomeAccount(v) }
         }, { pick = 0 })
         2 -> ChoiceDialog(tr("период", "period"), listOf("day", "week", "month", "year"), period, ::periodName, { v -> vm.change { userSetting("defaultPeriod", v, "string") } }, { pick = 0 })

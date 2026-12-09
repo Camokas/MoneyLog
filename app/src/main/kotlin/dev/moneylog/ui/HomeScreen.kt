@@ -72,6 +72,7 @@ import dev.moneylog.ui.kit.PanelShape
 import dev.moneylog.ui.kit.TText
 import dev.moneylog.ui.kit.Term
 import dev.moneylog.ui.kit.TermButton
+import kotlinx.coroutines.flow.drop
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -267,11 +268,10 @@ private fun AccountCards(vm: MainViewModel, ledger: Ledger, selected: String?) {
     val start = ids.indexOf(selected).coerceAtLeast(0)
     val pager = rememberPagerState(initialPage = start) { pages }
     LaunchedEffect(pager, ids) {
-        snapshotFlow { pager.settledPage }.collect { page ->
-            if (page < ids.size && vm.homeAccount != ids[page]) {
-                vm.homeAccount = ids[page]
-                vm.homeAccountChosen = true
-            }
+        // The first value is the page the cards started on, not a choice; scrolling to the
+        // account that is already selected changes nothing either.
+        snapshotFlow { pager.settledPage }.drop(1).collect { page ->
+            if (page < ids.size && vm.homeAccount != ids[page]) vm.chooseHomeAccount(ids[page])
         }
     }
     // The choice may come from elsewhere, e.g. after start-up.

@@ -101,7 +101,8 @@ class MainViewModel(
         private set
 
     // What the user is looking at on each tab.
-    var homeAccount by mutableStateOf<String?>(null)
+    // Starts where the home screen was left, so that the first frame is already right.
+    var homeAccount by mutableStateOf(prefs.settings.value.homeAccount?.ifEmpty { null })
     var homeAccountChosen = false
     var homePeriod by mutableStateOf(Period(PeriodKind.ALL, repo.today()))
     var homeIncome by mutableStateOf(false)
@@ -168,7 +169,8 @@ class MainViewModel(
     private fun applyDefaults() {
         val l = ledger ?: return
         if (!homeAccountChosen) {
-            val wanted = l.homeAccountChoice ?: l.userSettings["defaultAccountDisplayUid"]
+            // What the user left on this phone wins over what the data file says.
+            val wanted = prefs.settings.value.homeAccount ?: l.homeAccountChoice ?: l.userSettings["defaultAccountDisplayUid"]
             homeAccount = wanted?.takeIf { id -> l.activeAccounts.any { it.uid == id } }
         }
         val period = when (l.userSettings["defaultPeriod"]) {
@@ -256,6 +258,13 @@ class MainViewModel(
     }
 
     // ---- editor ------------------------------------------------------------------------
+
+    /** Shows an account (null = all) on the home screen and remembers it for the next start. */
+    fun chooseHomeAccount(uid: String?) {
+        homeAccount = uid
+        homeAccountChosen = true
+        prefs.update { it.copy(homeAccount = uid.orEmpty()) }
+    }
 
     private fun defaultAccount(l: Ledger): String? {
         val wanted = homeAccount ?: l.userSettings["defaultAccountUid"]

@@ -57,6 +57,13 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.moneylog.core.Reason
+import dev.moneylog.core.Suggest
+import dev.moneylog.core.Suggestion
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.moneylog.MainViewModel
@@ -195,7 +202,7 @@ fun EditorScreen(vm: MainViewModel, ledger: Ledger, today: LocalDate) {
 
             DatePanel(d, ledger, today, vm, ::elsewhere)
 
-            CommentPanel(d, ledger, ::elsewhere)
+            CommentPanel(d, ledger, today, keyboardOpen, ::elsewhere)
 
             if (d.kind != DraftKind.TRANSFER && !d.adjustment) {
                 TagsPanel(vm, d, ledger, ::elsewhere)
@@ -610,65 +617,103 @@ private fun DatePanel(d: EditorDraft, ledger: Ledger, today: LocalDate, vm: Main
     }
 }
 
-/** A comment used before, with the amount that went with it. */
-private class Template(val comment: String, val times: Int, val last: Tx)
+private fun reasonText(reason: Reason) = when (reason) {
+    Reason.SIMILAR -> tr("похоже", "similar")
+    Reason.CATEGORY -> tr("в этой категории", "in this category")
+    Reason.FREQUENT -> tr("часто", "often")
+    Reason.RECENT -> tr("недавно", "lately")
+}
 
+/**
+ * The comment field. While it has the focus, a window under it offers comments written before:
+ * the ones most like what is typed, otherwise those of the chosen category, used often or lately.
+ */
 @Composable
-private fun CommentPanel(d: EditorDraft, ledger: Ledger, elsewhere: () -> Unit) {
+private fun CommentPanel(d: EditorDraft, ledger: Ledger, today: LocalDate, keyboardOpen: Boolean, elsewhere: () -> Unit) {
     val c = Term.colors
-    val templates = remember(ledger, d.categoryId) {
-        val id = d.categoryId ?: return@remember emptyList<Template>()
-        ledger.txs.asSequence()
-            .filter { it.categoryId == id && it.comment.isNotBlank() }
-            .take(400)
-            .groupBy { Insights.label(it.comment) }
-            .values
-            .map { list -> Template(list.first().comment, list.size, list.first()) }
-            .sortedByDescending { it.times }
+    var focused by remember { mutableStateOf(false) }
+    val type = if (d.kind == DraftKind.INCOME) TxType.INCOME else TxType.EXPENSE
+    val phrases = remember(ledger, type) { Suggest.index(ledger, type) }
+    val suggestions = remember(focused, phrases, d.comment, d.categoryId, d.accountId, d.kind, today) {
+        if (!focused || d.kind == DraftKind.TRANSFER) emptyList() else Suggest.rank(phrases, d.comment, d.categoryId, d.accountId, today)
     }
-    val typed = d.comment.trim()
-    val suggestions = if (d.kind == DraftKind.TRANSFER) {
-        emptyList()
-    } else {
-        templates.filter { it.comment != d.comment && (typed.isEmpty() || it.comment.contains(typed, ignoreCase = true)) }.take(5)
-    }
+    val visible = suggestions.isNotEmpty()
+    val requester = remember { BringIntoViewRequester() }
+    // The window must not end up behind the keyboard.
+    LaunchedEffect(visible, keyboardOpen) { if (visible) requester.bringIntoView() }
+
     Panel(tr("комментарий", "comment")) {
-        TermField(
-            d.comment,
-            { d.comment = it },
-            hint = tr("что и где", "what and where"),
-            singleLine = false,
-            maxLength = 500,
-            onFocus = { if (it) d.keypad = false },
-            modifier = Modifier.testTag("comment"),
-        )
-        if (suggestions.isNotEmpty()) {
-            TText(tr("часто в этой категории:", "often in this category:"), color = c.faint, size = 11.sp, modifier = Modifier.padding(top = 8.dp, bottom = 2.dp))
-            suggestions.forEach { t ->
-                val currency = t.last.realCurrency ?: ledger.accountById[t.last.accountId]?.currency ?: ledger.mainCurrency
-                val amount = t.last.realAmount ?: t.last.amountOnAccount
-                Row(
+        Column(Modifier.bringIntoViewRequester(requester)) {
+            TermField(
+                d.comment,
+                { d.comment = it },
+                hint = tr("что и где", "what and where"),
+                singleLine = false,
+                maxLength = 500,
+                onFocus = {
+                    focused = it
+                    if (it) d.keypad = false
+                },
+                modifier = Modifier.testTag("comment"),
+            )
+            AnimatedVisibility(
+                visible = visible,
+                enter = if (Term.prefs.animations) expandVertically() + fadeIn() else EnterTransition.None,
+                exit = if (Term.prefs.animations) shrinkVertically() + fadeOut() else ExitTransition.None,
+            ) {
+                Column(
                     Modifier
+                        .padding(top = 6.dp)
                         .fillMaxWidth()
-                        .heightIn(min = 38.dp)
-                        .clip(PanelShape)
-                        .clickable {
-                            elsewhere()
-                            d.comment = t.comment
-                            // A repeated purchase usually costs the same as last time.
-                            if (d.amount.isEmpty()) d.amount = Calc.textOf(amount)
-                            if (d.tagIds.isEmpty()) d.tagIds = t.last.tagIds
-                        }
-                        .testTag("template")
-                        .padding(vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                        .background(c.raised, PanelShape)
+                        .border(1.dp, c.accent.copy(alpha = 0.5f), PanelShape)
+                        .testTag("suggestions")
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
                 ) {
-                    TText("› ", color = c.accent, size = 12.sp)
-                    TText(t.comment.replace('\n', ' '), size = 12.sp, maxLines = 1, modifier = Modifier.weight(1f))
-                    TText("  ${Money.format(amount, currency)}", color = c.faint, size = 11.sp, maxLines = 1)
+                    suggestions.forEach { s -> SuggestionRow(d, ledger, s, elsewhere) }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SuggestionRow(d: EditorDraft, ledger: Ledger, s: Suggestion, elsewhere: () -> Unit) {
+    val c = Term.colors
+    val last = s.phrase.last
+    val currency = last.realCurrency ?: ledger.accountById[last.accountId]?.currency ?: ledger.mainCurrency
+    val amount = last.realAmount ?: last.amountOnAccount
+    val category = s.categoryId?.takeIf { it != d.categoryId }?.let { ledger.categoryById[it]?.takeIf { c -> !c.removed } }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 44.dp)
+            .clip(PanelShape)
+            .clickable {
+                elsewhere()
+                d.comment = last.comment
+                val own = d.currency ?: ledger.accountById[d.accountId]?.currency ?: ledger.mainCurrency
+                // A repeated purchase usually costs the same as last time, in the same money.
+                if (d.amount.isEmpty() && own == currency) d.amount = Calc.textOf(amount)
+                if (d.tagIds.isEmpty()) d.tagIds = last.tagIds
+                if (d.categoryId == null && category != null) d.categoryId = category.uid
+                if (d.kind == DraftKind.EXPENSE && d.necessity == null) d.necessity = last.necessity
+            }
+            .testTag("suggestion")
+            .padding(vertical = 5.dp),
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TText("› ", color = c.accent, size = 13.sp)
+            TText(s.phrase.text.replace('\n', ' '), size = 13.sp, maxLines = 1, modifier = Modifier.weight(1f))
+            TText("  ${Money.format(amount, currency)}", color = c.dim, size = 12.sp, maxLines = 1)
+        }
+        val details = buildList {
+            add(reasonText(s.reason))
+            add("×${s.phrase.count}")
+            category?.let { add(it.name) }
+        }
+        TText(details.joinToString(" · "), color = c.faint, size = 10.sp, maxLines = 1, modifier = Modifier.padding(start = 16.dp))
     }
 }
 

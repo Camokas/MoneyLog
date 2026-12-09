@@ -17,8 +17,11 @@ import dev.moneylog.core.Plan
 import dev.moneylog.core.PlanKind
 import dev.moneylog.core.Rate
 import dev.moneylog.core.Repeat
+import dev.moneylog.core.Reason
 import dev.moneylog.core.Span
 import dev.moneylog.core.Stats
+import dev.moneylog.core.Suggest
+import dev.moneylog.core.Suggestion
 import dev.moneylog.core.TipAction
 import dev.moneylog.core.Transfer
 import dev.moneylog.core.Tx
@@ -119,6 +122,136 @@ class CoreTest {
         assertEquals("", Calc.press("", '+'))
         assertEquals("7", Calc.press("0", '7'))
         assertEquals("1+0,", Calc.press("1+", ','))
+    }
+
+    // ---- comment suggestions -------------------------------------------------------------
+
+    private fun suggest(
+        l: Ledger,
+        typed: String,
+        category: String? = null,
+        type: TxType = TxType.EXPENSE,
+        account: String? = null,
+        limit: Int = 5,
+    ) = Suggest.rank(Suggest.index(l, type), typed, category, account, today, limit)
+
+    private fun texts(list: List<Suggestion>) = list.map { it.phrase.text }
+
+    private fun cafeLedger(): Ledger {
+        val cafe = category("cafe")
+        val txs = buildList {
+            repeat(5) { add(tx(today.minusDays(3L * it + 1), 700_00, "cafe", comment = "Капучино")) }
+            add(tx(today.minusDays(40), 900_00, "cafe", comment = "Кофе латте"))
+            add(tx(today.minusDays(60), 800_00, "cafe", comment = "кофе с собой"))
+            add(tx(today.minusDays(2), 3_000_00, "food", comment = "Кофе в зёрнах"))
+            add(tx(today.minusDays(5), 300_00, "food", comment = "хлеб"))
+            add(tx(today.minusDays(9), 1_500_00, "pay", TxType.INCOME, comment = "зарплата"))
+            add(tx(today.minusDays(1), 100_00, null, comment = "корректировка"))
+            add(tx(today.minusDays(1), 100_00, "food", comment = "   "))
+        }
+        return ledger(txs, listOf(category("food"), cafe, category("pay", TxType.INCOME)))
+    }
+
+    @Test
+    fun theMostSimilarCommentComesFirst() {
+        val l = cafeLedger()
+        assertEquals("Кофе латте", texts(suggest(l, "кофе лат")).first())
+        assertEquals(setOf("Кофе латте", "кофе с собой", "Кофе в зёрнах"), texts(suggest(l, "кофе")).toSet())
+        assertTrue(texts(suggest(l, "ко")).none { it == "Капучино" })
+        // A word in the middle still finds it.
+        assertTrue("Кофе в зёрнах" in texts(suggest(l, "зёрнах")))
+        assertTrue("Кофе в зёрнах" in texts(suggest(l, "зернах")))
+    }
+
+    @Test
+    fun aSlipOfTheFingerIsForgiven() {
+        val l = cafeLedger()
+        assertEquals("Капучино", texts(suggest(l, "капучинно")).first())
+        assertEquals("Капучино", texts(suggest(l, "капуично")).first())
+        assertEquals("Капучино", texts(suggest(l, "капучин")).first())
+        assertTrue(suggest(l, "qqqq").isEmpty())
+    }
+
+    @Test
+    fun theCommentAlreadyTypedIsNotOfferedBack() {
+        val l = cafeLedger()
+        assertTrue("Капучино" !in texts(suggest(l, "капучино")))
+        assertTrue("Капучино" !in texts(suggest(l, "  КАПУЧИНО. ")))
+    }
+
+    @Test
+    fun withNothingTypedTheChosenCategoryDecides() {
+        val l = cafeLedger()
+        val inCafe = suggest(l, "", category = "cafe")
+        assertEquals(listOf("Капучино", "Кофе латте", "кофе с собой"), texts(inCafe))
+        assertTrue(inCafe.all { it.reason == Reason.CATEGORY })
+        assertEquals(listOf("Кофе в зёрнах", "хлеб"), texts(suggest(l, "", category = "food")))
+        // Without a category, what is used most and lately.
+        assertEquals("Капучино", texts(suggest(l, "")).first())
+    }
+
+    @Test
+    fun theCategoryDecidesBetweenEquallySimilarComments() {
+        val txs = listOf(
+            tx(today.minusDays(10), 100_00, "food", comment = "кофе для дома"),
+            tx(today.minusDays(10), 100_00, "cafe", comment = "кофе в кафе"),
+        )
+        val l = ledger(txs, listOf(category("food"), category("cafe")))
+        assertEquals("кофе в кафе", texts(suggest(l, "кофе", category = "cafe")).first())
+        assertEquals("кофе для дома", texts(suggest(l, "кофе", category = "food")).first())
+    }
+
+    @Test
+    fun whatIsUsedOftenAndLatelyComesFirstAmongEqualMatches() {
+        val txs = buildList {
+            add(tx(today.minusDays(300), 100_00, "food", comment = "аптека старая"))
+            repeat(6) { add(tx(today.minusDays(5L * it + 2), 100_00, "food", comment = "аптека у дома")) }
+            add(tx(today.minusDays(3), 100_00, "food", comment = "аптека новая"))
+        }
+        val got = texts(suggest(ledger(txs), "аптека"))
+        assertEquals("аптека у дома", got.first())
+        assertEquals("аптека старая", got.last())
+    }
+
+    @Test
+    fun incomeAndExpenseCommentsAreKeptApart() {
+        val l = cafeLedger()
+        assertEquals(listOf("зарплата"), texts(suggest(l, "", type = TxType.INCOME)))
+        assertTrue("зарплата" !in texts(suggest(l, "зар")))
+        assertTrue("корректировка" !in texts(suggest(l, "кор")))
+    }
+
+    @Test
+    fun noMoreThanTheLimitAndAlwaysWhatWasWrittenLast() {
+        val txs = buildList {
+            repeat(8) { add(tx(today.minusDays(it + 1L), 10_00, "food", comment = "товар $it")) }
+            add(tx(today, 55_00, "food", comment = "Товар 3"))
+        }
+        val l = ledger(txs)
+        assertEquals(5, suggest(l, "тов").size)
+        // "Товар 3" and "товар 3" are one phrase, shown as it was last written.
+        val index = Suggest.index(l, TxType.EXPENSE)
+        assertEquals(8, index.size)
+        assertEquals("Товар 3", index.single { it.key == "товар 3" }.text)
+        assertEquals(2, index.single { it.key == "товар 3" }.count)
+    }
+
+    @Test
+    fun theLettersEAndYoAreTheSame() {
+        val l = ledger(listOf(tx(today.minusDays(1), 10_00, "food", comment = "Ёжик в тумане")))
+        assertEquals(listOf("Ёжик в тумане"), texts(suggest(l, "ежик")))
+        assertEquals(listOf("Ёжик в тумане"), texts(suggest(l, "ёжи")))
+    }
+
+    @Test
+    fun closeMeansOneLetterApart() {
+        assertTrue(Suggest.close("кофе", "кофе"))
+        assertTrue(Suggest.close("кофе", "кофи"))
+        assertTrue(Suggest.close("кофе", "коф"))
+        assertTrue(Suggest.close("кофе", "кофее"))
+        assertTrue(Suggest.close("кофе", "кфое"))
+        assertTrue(!Suggest.close("кофе", "чай"))
+        assertTrue(!Suggest.close("кофе", "кафи"))
     }
 
     @Test
