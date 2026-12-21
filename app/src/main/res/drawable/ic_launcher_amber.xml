@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- prompt chevron -->
+    <path
+        android:fillColor="#FFB84D"
+        android:pathData="M28,42h6v6h-6zM34,48h6v6h-6zM40,54h6v6h-6zM34,60h6v6h-6zM28,66h6v6h-6z" />
+    <!-- cursor -->
+    <path
+        android:fillColor="#FFB84D"
+        android:pathData="M52,68h26v6h-26z" />
+    <!-- pixel coin -->
+    <path
+        android:fillColor="#E6F2EA"
+        android:pathData="M56,34h4v4h-4zM60,34h4v4h-4zM64,34h4v4h-4zM68,34h4v4h-4zM72,34h4v4h-4zM52,38h4v4h-4zM56,38h4v4h-4zM72,38h4v4h-4zM76,38h4v4h-4zM52,42h4v4h-4zM64,42h4v4h-4zM76,42h4v4h-4zM52,46h4v4h-4zM60,46h4v4h-4zM64,46h4v4h-4zM68,46h4v4h-4zM76,46h4v4h-4zM52,50h4v4h-4zM64,50h4v4h-4zM76,50h4v4h-4zM52,54h4v4h-4zM56,54h4v4h-4zM72,54h4v4h-4zM76,54h4v4h-4zM56,58h4v4h-4zM60,58h4v4h-4zM64,58h4v4h-4zM68,58h4v4h-4zM72,58h4v4h-4z" />
+</vector>
